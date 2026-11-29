@@ -14,6 +14,10 @@ on:
         description: 'KernelSU-Next branch or tag'
         required: false
         default: 'legacy'
+      ksu_commit:
+        description: 'KernelSU-Next commit (pinned for UAPI 5 v3.4.2 compatibility)'
+        required: false
+        default: 'e5f5ec998d'
       clang_url:
         description: 'Prebuilt Clang tarball URL'
         required: false
@@ -72,6 +76,11 @@ jobs:
         run: |
           cd kernel_src
           git clone -b "${{ inputs.ksu_branch || 'legacy' }}" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+          git -C KernelSU-Next checkout "${{ inputs.ksu_commit || 'e5f5ec998d' }}"
+          if grep -q '^#define KERNEL_SU_UAPI_VERSION 6$' KernelSU-Next/uapi/supercall.h; then
+            sed -i 's/^#define KERNEL_SU_UAPI_VERSION 6$/#define KERNEL_SU_UAPI_VERSION 5/' KernelSU-Next/uapi/supercall.h
+          fi
+          grep -q '^#define KERNEL_SU_UAPI_VERSION 5$' KernelSU-Next/uapi/supercall.h
           rm -f drivers/kernelsu
           ln -s ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
@@ -115,6 +124,8 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             LLVM=1 \
             LLVM_IAS=1 \
+            KSU_VERSION_OVERRIDE=33355 \
+            KSU_VERSION_TAG_OVERRIDE=v3.4.2 \
             Image Image.gz modules
 
       - name: Verify Kernel Output & Package Artifacts

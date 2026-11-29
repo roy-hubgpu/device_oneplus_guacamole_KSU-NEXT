@@ -85,6 +85,25 @@ if ($outItem.Length -lt 32MB -or $outItem.Length -gt 96MB) {
   Die "Unexpected repacked boot image size: $($outItem.Length) bytes."
 }
 
+if (-not $env:ANDROID_ADB_SERVER_PORT) {
+  $adbPids = @(Get-Process -Name 'adb' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+  $candPorts = [System.Collections.Generic.List[int]]::new()
+  if ($adbPids.Count -gt 0) {
+    $conns = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $adbPids -contains $_.OwningProcess }
+    foreach ($c in $conns) {
+      if (-not $candPorts.Contains([int]$c.LocalPort)) { $candPorts.Add([int]$c.LocalPort) }
+    }
+  }
+  if (-not $candPorts.Contains(5037)) { $candPorts.Add(5037) }
+  foreach ($p in $candPorts) {
+    $chk = Invoke-Tool 'adb.exe' @('-P', "$p", 'devices')
+    if ($chk.Text -match '(?m)^\S+\s+device\b') {
+      $env:ANDROID_ADB_SERVER_PORT = "$p"
+      break
+    }
+  }
+}
+
 $adbState = Invoke-Tool 'adb.exe' @('get-state')
 if ($adbState.Code -eq 0 -and $adbState.Text -match 'device') {
   Write-Host 'Phone detected in Android ADB mode; rebooting to bootloader ...'
@@ -102,6 +121,7 @@ for ($i = 0; $i -lt 60; $i++) {
   Start-Sleep 2
 }
 if (-not $fbReady) { Die 'No phone in fastboot mode.' }
+Start-Sleep 3
 
 $product = Get-FastbootVar 'product'
 if ($product -ne 'msmnile') {

@@ -6,6 +6,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_DIR=$(dirname "$SCRIPT_DIR")
 WORK_DIR=${WORK_DIR:-"$HOME/op7p-ksu-build"}
 KSU_BRANCH=${KSU_BRANCH:-"legacy"}
+KSU_COMMIT=${KSU_COMMIT:-"e5f5ec998d"}
 CLANG_URL=${CLANG_URL:-"https://github.com/ZyCromerZ/Clang/releases/download/23.0.0git-20260130-release/Clang-23.0.0git-20260130.tar.gz"}
 
 echo "=== Working directory: $WORK_DIR ==="
@@ -40,6 +41,11 @@ git reset --hard 0521dc291cf10bd754fb5ff385e74875c406d577
 
 rm -rf KernelSU-Next drivers/kernelsu
 git clone -b "$KSU_BRANCH" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+git -C KernelSU-Next checkout "$KSU_COMMIT"
+if grep -q '^#define KERNEL_SU_UAPI_VERSION 6$' KernelSU-Next/uapi/supercall.h; then
+  sed -i 's/^#define KERNEL_SU_UAPI_VERSION 6$/#define KERNEL_SU_UAPI_VERSION 5/' KernelSU-Next/uapi/supercall.h
+fi
+grep -q '^#define KERNEL_SU_UAPI_VERSION 5$' KernelSU-Next/uapi/supercall.h
 ln -s ../KernelSU-Next/kernel drivers/kernelsu
 grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
 grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -75,6 +81,8 @@ make -j"$(nproc)" \
   CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
   LLVM=1 \
   LLVM_IAS=1 \
+  KSU_VERSION_OVERRIDE=33355 \
+  KSU_VERSION_TAG_OVERRIDE=v3.4.2 \
   Image Image.gz modules
 
 strings out/vmlinux | grep -m1 '4\.14\.357-openela-perf-g0521dc291cf1'
