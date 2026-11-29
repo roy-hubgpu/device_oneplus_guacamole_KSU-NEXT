@@ -1,0 +1,9 @@
+out/
+*.img
+*.gz
+*.ko
+*.tar.gz
+*.zip
+__pycache__/
+_tmp_*/
+.DS_Store

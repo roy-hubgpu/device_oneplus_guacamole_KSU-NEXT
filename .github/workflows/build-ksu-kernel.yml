@@ -1,0 +1,154 @@
+name: Build KernelSU-Next 4.14.357 Kernel (OnePlus 7 Pro)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_branch:
+        description: 'KernelSU-Next branch or tag'
+        required: false
+        default: 'legacy'
+      clang_url:
+        description: 'Prebuilt Clang tarball URL'
+        required: false
+        default: 'https://github.com/ZyCromerZ/Clang/releases/download/23.0.0git-20260130-release/Clang-23.0.0git-20260130.tar.gz'
+      publish_release:
+        description: 'Publish compiled kernel artifacts to GitHub Releases'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build 4.14.357-openela + KernelSU-Next
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout Build Repo
+        uses: actions/checkout@v4
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git \
+            libelf-dev libssl-dev lld llvm python3 rsync xz-utils zip zstd
+
+      - name: Download Prebuilt Clang Toolchain
+        run: |
+          mkdir -p "$HOME/clang"
+          curl -fL --retry 3 "${{ inputs.clang_url }}" -o "$HOME/clang.tar.gz"
+          tar -xzf "$HOME/clang.tar.gz" -C "$HOME/clang"
+          rm -f "$HOME/clang.tar.gz"
+          CLANG_BIN=$(dirname "$(find "$HOME/clang" -maxdepth 4 -type f -name clang | head -n 1)")
+          test -n "$CLANG_BIN"
+          echo "$CLANG_BIN" >> "$GITHUB_PATH"
+          "$CLANG_BIN/clang" --version
+          "$CLANG_BIN/ld.lld" --version
+
+      - name: Clone LineageOS 4.14.357 SM8150 Kernel at Exact Commit
+        run: |
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@github.com"
+          git clone https://github.com/LineageOS/android_kernel_oneplus_sm8150.git kernel_src
+          cd kernel_src
+          git checkout 0521dc291cf10bd754fb5ff385e74875c406d577
+
+      - name: Integrate KernelSU-Next (legacy) & Apply Manual Hooks
+        run: |
+          cd kernel_src
+          git clone --depth=1 -b "${{ inputs.ksu_branch }}" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+          rm -f drivers/kernelsu
+          ln -s ../KernelSU-Next/kernel drivers/kernelsu
+          grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          python3 "$GITHUB_WORKSPACE/scripts/apply_ksu_hooks.py" .
+
+      - name: Configure Defconfig + KernelSU Manual Hook
+        run: |
+          cd kernel_src
+          mkdir -p out
+          cp "$GITHUB_WORKSPACE/config/guacamole_coloros17_defconfig" out/.config
+          sed -i '/^CONFIG_LOCALVERSION=/d;/^CONFIG_LOCALVERSION_AUTO=/d;/^CONFIG_KSU/d;/^# CONFIG_KSU/d' out/.config
+          cat >> out/.config << 'EOF'
+          CONFIG_LOCALVERSION="-perf"
+          # CONFIG_LOCALVERSION_AUTO is not set
+          CONFIG_KSU=y
+          CONFIG_KSU_MANUAL_HOOK=y
+          # CONFIG_KSU_DEBUG is not set
+          # CONFIG_KSU_DISABLE_MANAGER is not set
+          # CONFIG_KSU_DISABLE_POLICY is not set
+          EOF
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -q '^CONFIG_KSU=y$' out/.config
+          grep -q '^CONFIG_KSU_MANUAL_HOOK=y$' out/.config
+
+      - name: Compile Kernel Image & Modules
+        run: |
+          cd kernel_src
+          make -j"$(nproc)" \
+            O=out \
+            ARCH=arm64 \
+            LOCALVERSION="-g0521dc291cf1" \
+            CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            Image Image.gz modules
+
+      - name: Verify Kernel Output & Package Artifacts
+        run: |
+          cd kernel_src
+          test -s out/arch/arm64/boot/Image
+          test -s out/arch/arm64/boot/Image.gz
+          IMG_SZ=$(stat -c %s out/arch/arm64/boot/Image)
+          echo "Image size: $IMG_SZ bytes"
+          test "$IMG_SZ" -gt 20000000
+
+          VER=$(strings out/vmlinux | grep -m1 '4\.14\.357-openela-perf-g0521dc291cf1' || true)
+          echo "Kernel vermagic string: $VER"
+          test -n "$VER"
+
+          llvm-nm out/vmlinux | grep -E 'ksu_handle_sys_reboot|kernelsu_init' | head -n 10
+
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp out/arch/arm64/boot/Image "$GITHUB_WORKSPACE/dist/"
+          cp out/arch/arm64/boot/Image.gz "$GITHUB_WORKSPACE/dist/"
+          cp out/Module.symvers "$GITHUB_WORKSPACE/dist/" || true
+          cp out/.config "$GITHUB_WORKSPACE/dist/defconfig-built"
+          WLAN_KO=$(find out -name 'qca_cld3_wlan.ko' | head -n 1 || true)
+          if [ -n "$WLAN_KO" ]; then
+            cp "$WLAN_KO" "$GITHUB_WORKSPACE/dist/"
+            strings "$WLAN_KO" | grep -m1 '^vermagic=' || true
+          fi
+          cd "$GITHUB_WORKSPACE/dist"
+          zip -r "$GITHUB_WORKSPACE/OnePlus7Pro-ColorOS17-KernelSU-${{ github.run_number }}.zip" .
+
+      - name: Upload GitHub Action Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnePlus7Pro-ColorOS17-KernelSU
+          path: |
+            dist/
+            OnePlus7Pro-ColorOS17-KernelSU-*.zip
+
+      - name: Publish Release (Optional)
+        if: inputs.publish_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ksun-build-${{ github.run_number }}
+          name: "OnePlus 7 Pro ColorOS 17 KernelSU-Next (build #${{ github.run_number }})"
+          files: |
+            OnePlus7Pro-ColorOS17-KernelSU-*.zip
+            dist/Image
+            dist/Image.gz
+            dist/qca_cld3_wlan.ko
