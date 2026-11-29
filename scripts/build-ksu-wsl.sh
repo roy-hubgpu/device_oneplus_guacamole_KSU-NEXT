@@ -20,7 +20,13 @@ if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; th
     tar -xzf "$WORK_DIR/clang.tar.gz" -C "$WORK_DIR/clang"
     rm -f "$WORK_DIR/clang.tar.gz"
   fi
-  CLANG_BIN=$(dirname "$(find "$WORK_DIR/clang" -maxdepth 4 -type f -name clang | head -n 1)")
+  CLANG_PATH=$(find "$WORK_DIR/clang" -maxdepth 4 \( -type f -o -type l \) -name clang | head -n 1)
+  test -n "$CLANG_PATH" && test -x "$CLANG_PATH"
+  CLANG_BIN=$(dirname "$CLANG_PATH")
+  echo "Detected Clang bin dir: $CLANG_BIN"
+  for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip; do
+    test -x "$CLANG_BIN/$tool" || { echo "Missing tool: $CLANG_BIN/$tool" >&2; exit 1; }
+  done
   export PATH="$CLANG_BIN:$PATH"
 fi
 
@@ -33,7 +39,7 @@ git checkout -f 0521dc291cf10bd754fb5ff385e74875c406d577
 git reset --hard 0521dc291cf10bd754fb5ff385e74875c406d577
 
 rm -rf KernelSU-Next drivers/kernelsu
-git clone --depth=1 -b "$KSU_BRANCH" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+git clone -b "$KSU_BRANCH" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
 ln -s ../KernelSU-Next/kernel drivers/kernelsu
 grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
 grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -53,7 +59,7 @@ CONFIG_KSU_MANUAL_HOOK=y
 # CONFIG_KSU_DISABLE_POLICY is not set
 EOF
 
-make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 olddefconfig
+make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 olddefconfig
 make -j"$(nproc)" \
   O=out \
   ARCH=arm64 \

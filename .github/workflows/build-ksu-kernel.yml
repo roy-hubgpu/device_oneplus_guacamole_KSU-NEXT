@@ -23,7 +23,7 @@ permissions:
 jobs:
   build:
     name: Build 4.14.357-openela + KernelSU-Next
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout Build Repo
@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl flex git \
-            libelf-dev libssl-dev lld llvm python3 rsync xz-utils zip zstd
+            libelf-dev libssl-dev python3 python-is-python3 rsync xz-utils zip zstd
 
       - name: Download Prebuilt Clang Toolchain
         run: |
@@ -42,8 +42,13 @@ jobs:
           curl -fL --retry 3 "${{ inputs.clang_url }}" -o "$HOME/clang.tar.gz"
           tar -xzf "$HOME/clang.tar.gz" -C "$HOME/clang"
           rm -f "$HOME/clang.tar.gz"
-          CLANG_BIN=$(dirname "$(find "$HOME/clang" -maxdepth 4 -type f -name clang | head -n 1)")
-          test -n "$CLANG_BIN"
+          CLANG_PATH=$(find "$HOME/clang" -maxdepth 4 \( -type f -o -type l \) -name clang | head -n 1)
+          test -n "$CLANG_PATH" && test -x "$CLANG_PATH"
+          CLANG_BIN=$(dirname "$CLANG_PATH")
+          echo "Detected Clang bin dir: $CLANG_BIN"
+          for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip; do
+            test -x "$CLANG_BIN/$tool" || { echo "Missing tool: $CLANG_BIN/$tool" >&2; exit 1; }
+          done
           echo "$CLANG_BIN" >> "$GITHUB_PATH"
           "$CLANG_BIN/clang" --version
           "$CLANG_BIN/ld.lld" --version
@@ -59,7 +64,7 @@ jobs:
       - name: Integrate KernelSU-Next (legacy) & Apply Manual Hooks
         run: |
           cd kernel_src
-          git clone --depth=1 -b "${{ inputs.ksu_branch }}" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+          git clone -b "${{ inputs.ksu_branch }}" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
           rm -f drivers/kernelsu
           ln -s ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
@@ -81,7 +86,7 @@ jobs:
           # CONFIG_KSU_DISABLE_MANAGER is not set
           # CONFIG_KSU_DISABLE_POLICY is not set
           EOF
-          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 olddefconfig
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 olddefconfig
           grep -q '^CONFIG_KSU=y$' out/.config
           grep -q '^CONFIG_KSU_MANUAL_HOOK=y$' out/.config
 
@@ -113,6 +118,10 @@ jobs:
           IMG_SZ=$(stat -c %s out/arch/arm64/boot/Image)
           echo "Image size: $IMG_SZ bytes"
           test "$IMG_SZ" -gt 20000000
+
+          KERNEL_REL=$(cat out/include/config/kernel.release)
+          echo "kernel.release: $KERNEL_REL"
+          test "$KERNEL_REL" = "4.14.357-openela-perf-g0521dc291cf1"
 
           VER=$(strings out/vmlinux | grep -m1 '4\.14\.357-openela-perf-g0521dc291cf1' || true)
           echo "Kernel vermagic string: $VER"
