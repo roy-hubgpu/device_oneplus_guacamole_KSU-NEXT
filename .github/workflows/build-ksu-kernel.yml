@@ -1,6 +1,13 @@
 name: Build KernelSU-Next 4.14.357 Kernel (OnePlus 7 Pro)
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-ksu-kernel.yml'
+      - 'config/**'
+      - 'scripts/**'
   workflow_dispatch:
     inputs:
       ksu_branch:
@@ -39,7 +46,7 @@ jobs:
       - name: Download Prebuilt Clang Toolchain
         run: |
           mkdir -p "$HOME/clang"
-          curl -fL --retry 3 "${{ inputs.clang_url }}" -o "$HOME/clang.tar.gz"
+          curl -fL --retry 3 "${{ inputs.clang_url || 'https://github.com/ZyCromerZ/Clang/releases/download/23.0.0git-20260130-release/Clang-23.0.0git-20260130.tar.gz' }}" -o "$HOME/clang.tar.gz"
           tar -xzf "$HOME/clang.tar.gz" -C "$HOME/clang"
           rm -f "$HOME/clang.tar.gz"
           CLANG_PATH=$(find "$HOME/clang" -maxdepth 4 \( -type f -o -type l \) -name clang | head -n 1)
@@ -64,7 +71,7 @@ jobs:
       - name: Integrate KernelSU-Next (legacy) & Apply Manual Hooks
         run: |
           cd kernel_src
-          git clone -b "${{ inputs.ksu_branch }}" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+          git clone -b "${{ inputs.ksu_branch || 'legacy' }}" https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
           rm -f drivers/kernelsu
           ln -s ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
@@ -134,11 +141,11 @@ jobs:
           cp out/arch/arm64/boot/Image.gz "$GITHUB_WORKSPACE/dist/"
           cp out/Module.symvers "$GITHUB_WORKSPACE/dist/" || true
           cp out/.config "$GITHUB_WORKSPACE/dist/defconfig-built"
-          WLAN_KO=$(find out -name 'qca_cld3_wlan.ko' | head -n 1 || true)
-          if [ -n "$WLAN_KO" ]; then
-            cp "$WLAN_KO" "$GITHUB_WORKSPACE/dist/"
-            strings "$WLAN_KO" | grep -m1 '^vermagic=' || true
-          fi
+          WLAN_KO=$(find out -type f \( -name 'wlan.ko' -o -name 'qca_cld3_wlan.ko' \) | head -n 1)
+          test -n "$WLAN_KO" && test -s "$WLAN_KO"
+          GSPCA_KO=$(find out -type f -name 'gspca_main.ko' | head -n 1 || true)
+          python3 "$GITHUB_WORKSPACE/scripts/package_wlan_module.py" "$WLAN_KO" "out/Module.symvers" "$GITHUB_WORKSPACE/dist" "$GSPCA_KO"
+          strings "$GITHUB_WORKSPACE/dist/qca_cld3_wlan.ko" | grep -m1 '^vermagic='
           cd "$GITHUB_WORKSPACE/dist"
           zip -r "$GITHUB_WORKSPACE/OnePlus7Pro-ColorOS17-KernelSU-${{ github.run_number }}.zip" .
 
@@ -151,7 +158,7 @@ jobs:
             OnePlus7Pro-ColorOS17-KernelSU-*.zip
 
       - name: Publish Release (Optional)
-        if: inputs.publish_release
+        if: github.event_name == 'push' || inputs.publish_release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ksun-build-${{ github.run_number }}
@@ -161,3 +168,4 @@ jobs:
             dist/Image
             dist/Image.gz
             dist/qca_cld3_wlan.ko
+            dist/OnePlus7Pro-ColorOS17-KSUN-WiFi-Module.zip

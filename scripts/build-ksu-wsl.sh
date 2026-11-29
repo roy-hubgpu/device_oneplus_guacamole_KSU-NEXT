@@ -83,7 +83,9 @@ llvm-nm out/vmlinux | grep -E 'ksu_handle_sys_reboot|kernelsu_init' | head -n 10
 mkdir -p "$REPO_DIR/out"
 cp out/arch/arm64/boot/Image "$REPO_DIR/out/"
 cp out/arch/arm64/boot/Image.gz "$REPO_DIR/out/"
-WLAN_KO=$(find out -name 'qca_cld3_wlan.ko' | head -n 1 || true)
-[ -n "$WLAN_KO" ] && cp "$WLAN_KO" "$REPO_DIR/out/"
+WLAN_KO=$(find out -type f \( -name 'wlan.ko' -o -name 'qca_cld3_wlan.ko' \) | head -n 1)
+test -n "$WLAN_KO" && test -s "$WLAN_KO"
+GSPCA_KO=$(find out -type f -name 'gspca_main.ko' | head -n 1 || true)
+python3 "$REPO_DIR/scripts/package_wlan_module.py" "$WLAN_KO" "out/Module.symvers" "$REPO_DIR/out" "$GSPCA_KO"
 
 echo "DONE! Kernel output copied to $REPO_DIR/out/"
