@@ -9,7 +9,7 @@
 
 ---
 
-## 方法 A：使用 GitHub Desktop + GitHub Actions 雲端編譯（推薦，免本機 WSL）
+## 方法 A：使用 GitHub Desktop + GitHub Actions 雲端編譯（推薦，免本機 WSL），需確保磁碟空間足夠
 
 1. 開啟 **GitHub Desktop**，選擇 **File -> Add local repository...**，選取 `D:\OnePlus7Pro-ColorOS17-KernelSU`。
 2. 點選 **Publish repository** 推上你的 GitHub 帳號（建議設為 Private 或 Public 皆可）。
