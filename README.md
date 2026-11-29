@@ -51,7 +51,7 @@
 
 ---
 
-## 完成第 4 項修復：`KeyMasterHalDevice` 硬體認證失敗 / Play Integrity（Bug #4）
+## 第 4 項修復：修復TEE、KeyMasterHalDevice、硬體認證失敗 、 Play Integrity（Bug #4）
 
 取得 KernelSU-Next Root 後，在 KernelSU-Next Manager 依序安裝以下模組並重開機即可：
 1. **Zygisk Next**（啟用 Zygisk 環境）
